@@ -292,35 +292,57 @@ function syncNewExports() {
   var spreadsheet = SpreadsheetApp.openById(SHEET_ID);
   var sheet = spreadsheet.getSheets()[0];
   var log = syncLog_(spreadsheet);
-  var seen = seenIds_(log);
+  var seen = seenVersions_(log);
   ALREADY_COMPILED.forEach(function (id) {
-    if (!seen[id]) {
-      log.appendRow([id, "already compiled before sync", new Date(), "skipped"]);
-      seen[id] = true;
+    if (seen[id]) return;
+    var version = "";
+    var label = "already compiled before sync";
+    try {
+      var existing = DriveApp.getFileById(id);
+      version = fileVersion_(existing);
+      label = existing.getName();
+    } catch (error) {
+      version = "skipped";
     }
+    log.appendRow([id, label, new Date(), "skipped", version]);
+    seen[id] = version;
   });
   ensureHeader_(sheet);
   var files = DriveApp.getFolderById(FOLDER_ID).getFiles();
   while (files.hasNext()) {
     var file = files.next();
     var id = file.getId();
-    if (seen[id]) continue;
+    var version = fileVersion_(file);
+    if (seen[id] === version) continue;
     var name = file.getName();
     if (!/\.(zip|txt)$/i.test(name)) continue;
     try {
       var text = readChat_(file);
       var row = compileText(text, name);
       upsertRow_(sheet, row);
-      log.appendRow([id, name, new Date(), "synced"]);
+      log.appendRow([id, name, new Date(), "synced", version]);
+      seen[id] = version;
     } catch (error) {
-      log.appendRow([id, name, new Date(), String(error)]);
+      log.appendRow([id, name, new Date(), String(error), ""]);
     }
-    seen[id] = true;
   }
 }
 
+function fileVersion_(file) {
+  return String(file.getLastUpdated().getTime());
+}
+
+function headerPresent_(sheet) {
+  return String(sheet.getRange(1, 1).getValue()).trim() === COLUMNS[0];
+}
+
 function ensureHeader_(sheet) {
-  if (sheet.getLastRow() === 0 || !sheet.getRange(1, 1).getValue()) {
+  if (sheet.getLastRow() === 0) {
+    sheet.getRange(1, 1, 1, COLUMNS.length).setValues([COLUMNS]);
+    return;
+  }
+  if (!headerPresent_(sheet)) {
+    sheet.insertRowBefore(1);
     sheet.getRange(1, 1, 1, COLUMNS.length).setValues([COLUMNS]);
   }
 }
@@ -328,7 +350,8 @@ function ensureHeader_(sheet) {
 function upsertRow_(sheet, row) {
   var height = Math.max(sheet.getLastRow(), 1);
   var names = sheet.getRange(1, 1, height, 1).getValues();
-  for (var i = 1; i < names.length; i += 1) {
+  var start = headerPresent_(sheet) ? 1 : 0;
+  for (var i = start; i < names.length; i += 1) {
     if (String(names[i][0]).trim() === String(row[0]).trim()) {
       sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
       return;
@@ -341,7 +364,7 @@ function syncLog_(spreadsheet) {
   var log = spreadsheet.getSheetByName("Sync log");
   if (!log) {
     log = spreadsheet.insertSheet("Sync log");
-    log.appendRow(["File id", "File name", "When", "Result"]);
+    log.appendRow(["File id", "File name", "When", "Result", "Version"]);
     try {
       log.hideSheet();
     } catch (error) {
@@ -351,11 +374,13 @@ function syncLog_(spreadsheet) {
   return log;
 }
 
-function seenIds_(log) {
+function seenVersions_(log) {
   var seen = {};
   var values = log.getDataRange().getValues();
   for (var i = 1; i < values.length; i += 1) {
-    if (values[i][0]) seen[String(values[i][0])] = true;
+    var result = String(values[i][3]);
+    if (result !== "synced" && result !== "skipped") continue;
+    if (values[i][0]) seen[String(values[i][0])] = String(values[i][4] || "");
   }
   return seen;
 }
