@@ -167,6 +167,7 @@ STATUS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
 COLUMNS = [
     "Group name",
     "Participants",
+    "Client messages",
     "Project name",
     "Project scope",
     "Current status",
@@ -174,6 +175,8 @@ COLUMNS = [
     "Evidence",
     "Last message date",
 ]
+
+PHONE_SENDER = re.compile(r"^\+?[\d][\d\s\-()]{6,}$")
 
 
 @dataclass
@@ -188,6 +191,7 @@ class Message:
 class GroupRow:
     group_name: str
     participants: list[str] = field(default_factory=list)
+    client_messages: str = ""
     project_name: str = ""
     project_scope: str = ""
     status: str = "Unclear"
@@ -199,6 +203,7 @@ class GroupRow:
         return [
             self.group_name,
             ", ".join(self.participants),
+            self.client_messages,
             self.project_name,
             self.project_scope,
             self.status,
@@ -346,6 +351,33 @@ def latest_capture(messages: list[Message], pattern: re.Pattern[str]) -> str:
     return found
 
 
+def is_phone_sender(name: str) -> bool:
+    digits = re.sub(r"\D", "", name)
+    return len(digits) >= 8 and PHONE_SENDER.match(name.strip()) is not None
+
+
+def client_senders(messages: list[Message]) -> list[str]:
+    seen: list[str] = []
+    for message in messages:
+        if message.system or not message.sender or message.sender in seen:
+            continue
+        seen.append(message.sender)
+    phones = [sender for sender in seen if is_phone_sender(sender)]
+    if phones:
+        return phones
+    return [
+        sender
+        for sender in seen
+        if "webs utility" not in sender.casefold() and sender.casefold() != "you"
+    ]
+
+
+def client_message_count(messages: list[Message]) -> tuple[int, list[str]]:
+    clients = set(client_senders(messages))
+    count = sum(1 for message in messages if not message.system and message.sender in clients)
+    return count, sorted(clients, key=str.casefold)
+
+
 def human_messages(messages: list[Message]) -> list[Message]:
     return [
         message
@@ -438,6 +470,11 @@ def compile_export(path: Path, *, month_first: bool | None = None) -> GroupRow:
     scope = latest_capture(humans, SCOPE) or latest_capture(humans, REQUIREMENT)
     status, status_message = current_status(messages)
     sale, sale_message = sale_state(messages)
+    client_count, clients = client_message_count(messages)
+    if clients:
+        client_cell = f"{client_count} ({', '.join(clients)})"
+    else:
+        client_cell = "0"
     bits: list[str] = []
     if status_message is not None:
         bits.append(f"Status: {quote(status_message)}")
@@ -447,6 +484,7 @@ def compile_export(path: Path, *, month_first: bool | None = None) -> GroupRow:
     return GroupRow(
         group_name=group_name_from(path, names),
         participants=participants,
+        client_messages=client_cell,
         project_name=project,
         project_scope=scope,
         status=status,

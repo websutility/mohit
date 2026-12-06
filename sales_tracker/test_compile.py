@@ -97,6 +97,19 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(row.sale, "Partial")
         self.assertEqual(row.status, "iOS approval pending")
 
+    def test_client_message_count_uses_the_phone_number(self) -> None:
+        chat = """
+[9/15/26, 9:00:00 AM] Avinash Dutta Sales Manager Webs Utility: hello
+[9/15/26, 9:01:00 AM] +965 9672 6622: yes
+[9/15/26, 9:02:00 AM] +965 9672 6622: send the link
+[9/15/26, 9:03:00 AM] Mohit Sharma Designer 65: noted
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Dental Lab.txt"
+            path.write_text(chat, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.client_messages, "2 (+965 9672 6622)")
+
     def test_someone_who_left_is_removed(self) -> None:
         messages, people, names = parse_export(LEFT)
         self.assertNotIn("Sana", people)
