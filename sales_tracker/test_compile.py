@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compile_groups import compile_export, parse_date, parse_export
+from compile_groups import compile_export, detect_month_first, parse_date, parse_export
 
 
 ANDROID = """
@@ -80,6 +80,22 @@ class ParseTests(unittest.TestCase):
             chat.with_suffix(".participants.txt").write_text("Neha\nVikram\nSilent Client\n", encoding="utf-8")
             row = compile_export(chat)
         self.assertEqual(row.participants, ["Neha", "Vikram", "Silent Client"])
+
+    def test_month_first_export_marks_a_later_installment_partial(self) -> None:
+        chat = """
+[9/15/26, 9:25:17 PM] Avinash: Any update
+[10/27/26, 11:20:44 AM] Client: Third payment done
+[11/23/26, 8:47:51 PM] Mohit: kindly process the next installment
+[12/6/26, 10:14:35 AM] Avinash: Approval in iOS
+"""
+        self.assertTrue(detect_month_first(chat))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Dental Lab.txt"
+            path.write_text(chat, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.last_message_date, "2026-12-06")
+        self.assertEqual(row.sale, "Partial")
+        self.assertEqual(row.status, "iOS approval pending")
 
     def test_someone_who_left_is_removed(self) -> None:
         messages, people, names = parse_export(LEFT)

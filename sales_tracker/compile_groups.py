@@ -96,7 +96,19 @@ SALE_YES = re.compile(
     re.IGNORECASE,
 )
 
+NEXT_DUE = re.compile(
+    r"\b(?:next|another|remaining|further)\s+install?ments?\b|\binstall?ment is pending\b",
+    re.IGNORECASE,
+)
+
 STATUS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "iOS approval pending",
+        re.compile(
+            r"\b(?:ios approval pending|approval in ios|in review for ios|waiting for reviewed)\b",
+            re.IGNORECASE,
+        ),
+    ),
     (
         "Stalled",
         re.compile(
@@ -199,6 +211,16 @@ class GroupRow:
 def clean(text: str) -> str:
     text = text.translate(INVISIBLE).replace("\u202f", " ").replace("\xa0", " ")
     return text.strip()
+
+
+def detect_month_first(text: str) -> bool:
+    first_over = False
+    second_over = False
+    for raw in re.findall(r"(?:\[)?(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}", text):
+        first, second = int(raw[0]), int(raw[1])
+        first_over = first_over or first > 12
+        second_over = second_over or second > 12
+    return second_over and not first_over
 
 
 def parse_date(raw: str, *, month_first: bool) -> date:
@@ -335,13 +357,20 @@ def human_messages(messages: list[Message]) -> list[Message]:
 def sale_state(messages: list[Message]) -> tuple[str, Message | None]:
     state = "Unclear"
     evidence: Message | None = None
-    for message in human_messages(messages):
+    humans = human_messages(messages)
+    for message in humans:
         if SALE_NO.search(message.body):
             state = "No"
             evidence = message
         elif SALE_YES.search(message.body):
             state = "Yes"
             evidence = message
+    if state == "Yes" and evidence is not None:
+        later = humans[humans.index(evidence) + 1 :]
+        asked_again = any(NEXT_DUE.search(message.body) for message in later)
+        paid_again = any(SALE_YES.search(message.body) for message in later)
+        if asked_again and not paid_again:
+            state = "Partial"
     return state, evidence
 
 
@@ -394,8 +423,11 @@ def sidecar(path: Path) -> Path | None:
     return None
 
 
-def compile_export(path: Path, *, month_first: bool = False) -> GroupRow:
-    messages, speakers, names = parse_export(read_export(path), month_first=month_first)
+def compile_export(path: Path, *, month_first: bool | None = None) -> GroupRow:
+    text = read_export(path)
+    if month_first is None:
+        month_first = detect_month_first(text)
+    messages, speakers, names = parse_export(text, month_first=month_first)
     extra = sidecar(path)
     if extra:
         participants = load_participants(extra)
@@ -455,7 +487,8 @@ def main(argv: list[str] | None = None) -> int:
     if not files:
         print(f"No chat exports in {args.folder}", file=sys.stderr)
         return 1
-    rows = [compile_export(path, month_first=args.mdy) for path in files]
+    order = True if args.mdy else None
+    rows = [compile_export(path, month_first=order) for path in files]
     rows.sort(key=lambda row: row.group_name.casefold())
     write_csv(rows, args.output)
     print(f"Wrote {len(rows)} group(s) to {args.output}")

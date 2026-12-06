@@ -2,7 +2,7 @@
 
 Compiles WhatsApp group exports into one sales sheet: group name, participants, project name, project scope, current status, and whether a sale was closed.
 
-The live sheet is [WhatsApp sales groups](https://docs.google.com/spreadsheets/d/1WstHV0sxE63k_sS99V-SJyzMgeh2wJT-ZR_f7i5XHqg/edit). Drop exports in the [Chat exports](https://drive.google.com/drive/folders/1oVBRNkEPSrth-XqhLrvmxcQkYV5oqxOT) folder.
+The live sheet is [WhatsApp sales groups](https://docs.google.com/spreadsheets/d/1SrauuosSzVSV3pHTLCAg-G1MJdNGku7jokipMyFAwa0/edit). Drop exports in the [Chat exports](https://drive.google.com/drive/folders/1oVBRNkEPSrth-XqhLrvmxcQkYV5oqxOT) folder.
 
 ```bash
 python3 sales_tracker/compile_groups.py sales_tracker/inbox -o sales_tracker/out/sales-groups.csv
