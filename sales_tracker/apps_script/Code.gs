@@ -293,21 +293,26 @@ function syncNewExports() {
   var sheet = spreadsheet.getSheets()[0];
   var log = syncLog_(spreadsheet);
   var seen = seenVersions_(log);
+  ensureHeader_(sheet);
   ALREADY_COMPILED.forEach(function (id) {
-    if (seen[id]) return;
-    var version = "";
-    var label = "already compiled before sync";
+    if (isRealVersion_(seen[id])) {
+      try {
+        attachFileId_(sheet, id, DriveApp.getFileById(id).getName());
+      } catch (error) {
+        // The file id is already recorded; linking can wait for the next run.
+      }
+      return;
+    }
     try {
       var existing = DriveApp.getFileById(id);
-      version = fileVersion_(existing);
-      label = existing.getName();
+      var version = fileVersion_(existing);
+      log.appendRow([id, existing.getName(), new Date(), "skipped", version]);
+      seen[id] = version;
+      attachFileId_(sheet, id, existing.getName());
     } catch (error) {
-      version = "skipped";
+      // Try the lookup again next run. A fake version would not match the file.
     }
-    log.appendRow([id, label, new Date(), "skipped", version]);
-    seen[id] = version;
   });
-  ensureHeader_(sheet);
   var files = DriveApp.getFolderById(FOLDER_ID).getFiles();
   while (files.hasNext()) {
     var file = files.next();
@@ -319,11 +324,12 @@ function syncNewExports() {
     try {
       var text = readChat_(file);
       var row = compileText(text, name);
-      upsertRow_(sheet, row);
+      upsertRow_(sheet, row, id);
       log.appendRow([id, name, new Date(), "synced", version]);
       seen[id] = version;
     } catch (error) {
-      log.appendRow([id, name, new Date(), String(error), ""]);
+      log.appendRow([id, name, new Date(), String(error), version]);
+      seen[id] = version;
     }
   }
 }
@@ -339,25 +345,66 @@ function headerPresent_(sheet) {
 function ensureHeader_(sheet) {
   if (sheet.getLastRow() === 0) {
     sheet.getRange(1, 1, 1, COLUMNS.length).setValues([COLUMNS]);
-    return;
-  }
-  if (!headerPresent_(sheet)) {
+  } else if (!headerPresent_(sheet)) {
     sheet.insertRowBefore(1);
     sheet.getRange(1, 1, 1, COLUMNS.length).setValues([COLUMNS]);
   }
+  if (String(sheet.getRange(1, 10).getValue()).trim() !== "File id") {
+    sheet.getRange(1, 10).setValue("File id");
+  }
 }
 
-function upsertRow_(sheet, row) {
+function normalizeName_(value) {
+  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function attachFileId_(sheet, fileId, fileName) {
+  var wanted = normalizeName_(String(fileName).replace(/\.(txt|zip)$/i, ""));
   var height = Math.max(sheet.getLastRow(), 1);
   var names = sheet.getRange(1, 1, height, 1).getValues();
+  var ids = sheet.getRange(1, 10, height, 1).getValues();
   var start = headerPresent_(sheet) ? 1 : 0;
   for (var i = start; i < names.length; i += 1) {
-    if (String(names[i][0]).trim() === String(row[0]).trim()) {
-      sheet.getRange(i + 1, 1, 1, row.length).setValues([row]);
+    if (String(ids[i][0]) === String(fileId)) return;
+  }
+  if (!wanted) return;
+  for (var j = start; j < names.length; j += 1) {
+    if (normalizeName_(names[j][0]) === wanted) {
+      sheet.getRange(j + 1, 10).setValue(fileId);
       return;
     }
   }
-  sheet.appendRow(row);
+}
+
+function upsertRow_(sheet, row, fileId) {
+  var record = row.slice();
+  while (record.length < 9) record.push("");
+  record[9] = fileId;
+  var height = Math.max(sheet.getLastRow(), 1);
+  var names = sheet.getRange(1, 1, height, 1).getValues();
+  var ids = sheet.getRange(1, 10, height, 1).getValues();
+  var start = headerPresent_(sheet) ? 1 : 0;
+  var target = -1;
+  var wanted = normalizeName_(row[0]);
+  for (var i = start; i < names.length; i += 1) {
+    if (String(ids[i][0]) === String(fileId)) {
+      target = i;
+      break;
+    }
+  }
+  if (target < 0) {
+    for (var j = start; j < names.length; j += 1) {
+      if (normalizeName_(names[j][0]) === wanted) {
+        target = j;
+        break;
+      }
+    }
+  }
+  if (target >= 0) {
+    sheet.getRange(target + 1, 1, 1, record.length).setValues([record]);
+    return;
+  }
+  sheet.appendRow(record);
 }
 
 function syncLog_(spreadsheet) {
@@ -374,13 +421,17 @@ function syncLog_(spreadsheet) {
   return log;
 }
 
+function isRealVersion_(value) {
+  return /^\d+$/.test(String(value || ""));
+}
+
 function seenVersions_(log) {
   var seen = {};
   var values = log.getDataRange().getValues();
   for (var i = 1; i < values.length; i += 1) {
-    var result = String(values[i][3]);
-    if (result !== "synced" && result !== "skipped") continue;
-    if (values[i][0]) seen[String(values[i][0])] = String(values[i][4] || "");
+    var version = String(values[i][4] || "");
+    if (!isRealVersion_(version) || !values[i][0]) continue;
+    seen[String(values[i][0])] = version;
   }
   return seen;
 }
