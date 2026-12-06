@@ -1,1 +1,15 @@
-# mohit
+# WhatsApp sales groups
+
+Compiles WhatsApp group exports into one sales sheet: group name, participants, project name, project scope, current status, and whether a sale was closed.
+
+The live sheet is [WhatsApp sales groups](https://docs.google.com/spreadsheets/d/1WstHV0sxE63k_sS99V-SJyzMgeh2wJT-ZR_f7i5XHqg/edit). Drop exports in the [Chat exports](https://drive.google.com/drive/folders/1oVBRNkEPSrth-XqhLrvmxcQkYV5oqxOT) folder.
+
+```bash
+python3 sales_tracker/compile_groups.py sales_tracker/inbox -o sales_tracker/out/sales-groups.csv
+```
+
+Export each group in WhatsApp with **Export chat → Without media**. Put the `.txt` file in `sales_tracker/inbox`. For people who never typed, add a sibling file `WhatsApp Chat with <group>.participants.txt` with one name per line.
+
+A sale is marked **Yes** only when a message says payment was received, an invoice was paid, an advance was taken, a purchase order was confirmed, or the deal was closed. Project name and scope stay blank unless the chat states them.
+
+Dates are read day-first. Pass `--mdy` for month-first exports.

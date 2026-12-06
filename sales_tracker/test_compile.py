@@ -1,0 +1,93 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from compile_groups import compile_export, parse_date, parse_export
+
+
+ANDROID = """
+6/12/26, 9:40 pm - Messages and calls are end-to-end encrypted. No one outside of this chat, not even WhatsApp, can read or listen to them.
+6/12/26, 9:41 pm - You created group "City School ERP"
+6/12/26, 9:41 pm - You added Rahul
+6/12/26, 9:42 pm - You added Priya and Amit
+6/12/26, 9:50 pm - Rahul: Project name: City School transport
+6/12/26, 9:51 pm - Priya: Scope: GPS on 40 buses plus a parent app
+6/12/26, 10:10 pm - Rahul: Sharing the quotation today
+7/12/26, 11:00 am - Amit: The price is too high for our budget
+8/12/26, 4:00 pm - Rahul: Let's meet tomorrow
+https://meet.google.com/abc-defg-hij
+9/12/26, 6:15 pm - Priya: Payment received. UTR 123456789012
+"""
+
+IOS = """[6/12/26, 7:41:22 PM] Neha: Following up on the demo
+[6/12/26, 7:42:01 PM] Vikram: Please pay the advance, payment is pending
+[6/12/26, 8:01:00 PM] Vikram: We are not interested
+"""
+
+LEFT = """
+1/1/26, 10:00 am - You created group "Old deal"
+1/1/26, 10:01 am - You added Sana
+1/2/26, 10:00 am - Sana left
+1/3/26, 10:00 am - Rohan: Any update on this?
+"""
+
+
+class ParseTests(unittest.TestCase):
+    def test_indian_date_is_day_first(self) -> None:
+        self.assertEqual(parse_date("6/12/26", month_first=False).isoformat(), "2026-12-06")
+
+    def test_impossible_month_swaps(self) -> None:
+        self.assertEqual(parse_date("13/1/2026", month_first=True).isoformat(), "2026-01-13")
+
+    def test_android_group_fields(self) -> None:
+        messages, people, names = parse_export(ANDROID)
+        self.assertEqual(names, ["City School ERP"])
+        self.assertIn("Rahul", people)
+        self.assertIn("Priya", people)
+        self.assertIn("Amit", people)
+        self.assertIn("You", people)
+        quoted = [message.body for message in messages if message.sender == "Rahul"]
+        self.assertTrue(any("meet.google.com" in body for body in quoted))
+
+    def test_compile_sale_and_scope(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "WhatsApp Chat with City School.txt"
+            path.write_text(ANDROID, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.group_name, "City School ERP")
+        self.assertEqual(row.project_name, "City School transport")
+        self.assertEqual(row.project_scope, "GPS on 40 buses plus a parent app")
+        self.assertEqual(row.sale, "Yes")
+        self.assertEqual(row.status, "Closed")
+        self.assertEqual(row.last_message_date, "2026-12-09")
+        self.assertIn("Rahul", row.participants)
+
+    def test_pending_payment_is_not_a_sale(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "WhatsApp Chat with Hostel.txt"
+            path.write_text(IOS, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.sale, "No")
+        self.assertEqual(row.status, "Stalled")
+        self.assertEqual(row.group_name, "Hostel")
+        self.assertEqual(row.project_name, "")
+
+    def test_member_list_replaces_speakers(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            chat = root / "WhatsApp Chat with Hostel.txt"
+            chat.write_text(IOS, encoding="utf-8")
+            chat.with_suffix(".participants.txt").write_text("Neha\nVikram\nSilent Client\n", encoding="utf-8")
+            row = compile_export(chat)
+        self.assertEqual(row.participants, ["Neha", "Vikram", "Silent Client"])
+
+    def test_someone_who_left_is_removed(self) -> None:
+        messages, people, names = parse_export(LEFT)
+        self.assertNotIn("Sana", people)
+        self.assertIn("Rohan", people)
+        self.assertEqual(names, ["Old deal"])
+        self.assertTrue(messages)
+
+
+if __name__ == "__main__":
+    unittest.main()
