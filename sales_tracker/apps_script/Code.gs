@@ -355,7 +355,13 @@ function ensureHeader_(sheet) {
 }
 
 function normalizeName_(value) {
-  return String(value || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
+  return String(value || "")
+    .toLowerCase()
+    .replace(/i\u0307/g, "i")
+    .replace(/[\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function attachFileId_(sheet, fileId, fileName) {
