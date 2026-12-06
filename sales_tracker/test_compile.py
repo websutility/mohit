@@ -110,6 +110,40 @@ class ParseTests(unittest.TestCase):
             row = compile_export(path)
         self.assertEqual(row.client_messages, "2 (+965 9672 6622)")
 
+    def test_silent_phone_in_the_roster_is_the_client(self) -> None:
+        chat = """
+6/12/26, 9:00 am - You added +965 9672 6622
+6/12/26, 9:01 am - Mohit Sharma Designer 65: following up
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Quiet client.txt"
+            path.write_text(chat, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.client_messages, "0 (+965 9672 6622)")
+
+    def test_repeated_payment_same_day_stays_partial(self) -> None:
+        chat = """
+[10/27/26, 11:20:44 AM] Client: Third payment done
+[10/27/26, 11:21:00 AM] Client: Third payment done
+[11/23/26, 8:47:51 PM] Mohit: kindly process the next installment
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Installments.txt"
+            path.write_text(chat, encoding="utf-8")
+            row = compile_export(path)
+        self.assertEqual(row.sale, "Partial")
+        self.assertEqual(row.status, "Installment pending")
+        self.assertIn("next installment", row.evidence)
+
+    def test_message_text_does_not_flip_the_date_order(self) -> None:
+        chat = "6/12/26, 9:00 am - Rahul: invoice 1/15/26 is attached\n"
+        self.assertFalse(detect_month_first(chat))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Invoice.txt"
+            path.write_text(chat, encoding="utf-8")
+            row = compile_export(path, month_first=False)
+        self.assertEqual(row.last_message_date, "2026-12-06")
+
     def test_someone_who_left_is_removed(self) -> None:
         messages, people, names = parse_export(LEFT)
         self.assertNotIn("Sana", people)

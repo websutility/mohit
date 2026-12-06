@@ -118,6 +118,10 @@ STATUS_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     (
+        "Installment pending",
+        NEXT_DUE,
+    ),
+    (
         "Closed",
         SALE_YES,
     ),
@@ -221,8 +225,12 @@ def clean(text: str) -> str:
 def detect_month_first(text: str) -> bool:
     first_over = False
     second_over = False
-    for raw in re.findall(r"(?:\[)?(\d{1,2})[./-](\d{1,2})[./-]\d{2,4}", text):
-        first, second = int(raw[0]), int(raw[1])
+    for raw_line in text.splitlines():
+        match = HEADER.match(clean(raw_line))
+        if not match:
+            continue
+        raw_date = match.group("d1") or match.group("d2")
+        first, second, _year = (int(part) for part in re.split(r"[./-]", raw_date))
         first_over = first_over or first > 12
         second_over = second_over or second > 12
     return second_over and not first_over
@@ -356,13 +364,16 @@ def is_phone_sender(name: str) -> bool:
     return len(digits) >= 8 and PHONE_SENDER.match(name.strip()) is not None
 
 
-def client_senders(messages: list[Message]) -> list[str]:
+def client_senders(messages: list[Message], roster: set[str] | None = None) -> list[str]:
     seen: list[str] = []
     for message in messages:
         if message.system or not message.sender or message.sender in seen:
             continue
         seen.append(message.sender)
-    phones = [sender for sender in seen if is_phone_sender(sender)]
+    phones: list[str] = []
+    for name in [*seen, *sorted(roster or (), key=str.casefold)]:
+        if is_phone_sender(name) and name not in phones:
+            phones.append(name)
     if phones:
         return phones
     return [
@@ -372,8 +383,8 @@ def client_senders(messages: list[Message]) -> list[str]:
     ]
 
 
-def client_message_count(messages: list[Message]) -> tuple[int, list[str]]:
-    clients = set(client_senders(messages))
+def client_message_count(messages: list[Message], roster: set[str] | None = None) -> tuple[int, list[str]]:
+    clients = set(client_senders(messages, roster))
     count = sum(1 for message in messages if not message.system and message.sender in clients)
     return count, sorted(clients, key=str.casefold)
 
@@ -389,16 +400,19 @@ def human_messages(messages: list[Message]) -> list[Message]:
 def sale_state(messages: list[Message]) -> tuple[str, Message | None]:
     state = "Unclear"
     evidence: Message | None = None
+    evidence_at = -1
     humans = human_messages(messages)
-    for message in humans:
+    for index, message in enumerate(humans):
         if SALE_NO.search(message.body):
             state = "No"
             evidence = message
+            evidence_at = index
         elif SALE_YES.search(message.body):
             state = "Yes"
             evidence = message
-    if state == "Yes" and evidence is not None:
-        later = humans[humans.index(evidence) + 1 :]
+            evidence_at = index
+    if state == "Yes" and evidence_at >= 0:
+        later = humans[evidence_at + 1 :]
         asked_again = any(NEXT_DUE.search(message.body) for message in later)
         paid_again = any(SALE_YES.search(message.body) for message in later)
         if asked_again and not paid_again:
@@ -470,7 +484,10 @@ def compile_export(path: Path, *, month_first: bool | None = None) -> GroupRow:
     scope = latest_capture(humans, SCOPE) or latest_capture(humans, REQUIREMENT)
     status, status_message = current_status(messages)
     sale, sale_message = sale_state(messages)
-    client_count, clients = client_message_count(messages)
+    roster = set(speakers)
+    if extra:
+        roster.update(participants)
+    client_count, clients = client_message_count(messages, roster)
     if clients:
         client_cell = f"{client_count} ({', '.join(clients)})"
     else:
@@ -519,13 +536,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compile WhatsApp group exports into a sales CSV.")
     parser.add_argument("folder", type=Path, help="Folder of WhatsApp .txt or .zip exports")
     parser.add_argument("-o", "--output", type=Path, required=True, help="CSV path to write")
-    parser.add_argument("--mdy", action="store_true", help="Read ambiguous dates as month/day/year")
+    order_flags = parser.add_mutually_exclusive_group()
+    order_flags.add_argument("--mdy", action="store_true", help="Read ambiguous dates as month/day/year")
+    order_flags.add_argument("--dmy", action="store_true", help="Read ambiguous dates as day/month/year")
     args = parser.parse_args(argv)
     files = exports_in(args.folder)
     if not files:
         print(f"No chat exports in {args.folder}", file=sys.stderr)
         return 1
-    order = True if args.mdy else None
+    if args.mdy:
+        order: bool | None = True
+    elif args.dmy:
+        order = False
+    else:
+        order = None
     rows = [compile_export(path, month_first=order) for path in files]
     rows.sort(key=lambda row: row.group_name.casefold())
     write_csv(rows, args.output)

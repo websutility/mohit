@@ -12,4 +12,4 @@ Export each group in WhatsApp with **Export chat → Without media**. Put the `.
 
 **Client messages** counts messages sent by the client. A phone number in the group is treated as the client. When nobody appears as a phone number, everyone except Webs Utility staff and the exporting phone is counted. A sale is marked **Yes** only when a message says payment was received, an invoice was paid, an advance was taken, a purchase order was confirmed, or the deal was closed. Project name and scope stay blank unless the chat states them.
 
-Dates are read day-first. Pass `--mdy` for month-first exports.
+Dates are taken from the timestamp on each message. Ambiguous dates are day-first unless a timestamp itself shows the month comes first. `--dmy` and `--mdy` force one order. A number inside a message does not change the order.
