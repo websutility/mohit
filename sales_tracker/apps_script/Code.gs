@@ -355,7 +355,7 @@ function ensureHeader_(sheet) {
 }
 
 function normalizeName_(value) {
-  return String(value || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  return String(value || "").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").replace(/\s+/g, " ").trim();
 }
 
 function attachFileId_(sheet, fileId, fileName) {
@@ -392,7 +392,7 @@ function upsertRow_(sheet, row, fileId) {
       break;
     }
   }
-  if (target < 0) {
+  if (target < 0 && wanted) {
     for (var j = start; j < names.length; j += 1) {
       if (normalizeName_(names[j][0]) === wanted) {
         target = j;
